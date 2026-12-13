@@ -276,4 +276,95 @@ public class PostServiceImpl extends ServiceImpl<PostMapper, Post> implements IP
         //删除评论信息
         postCommentMapper.delete(new QueryWrapper<PostComment>().eq("post_id", postId));
     }
+
+    /**
+     * 帖子搜索 — 同时查 title（优先）和 body，title 命中排前面
+     * 1407 条数据量小，LIKE '%kw%' 全表扫描可接受
+     */
+    @Override
+    public List<PostVO> searchPosts(String keyword, int limit) {
+        if (keyword == null || keyword.isBlank()) {
+            return List.of();
+        }
+        String kw = keyword.trim();
+        String userId = UserContext.getUserId();
+
+        // ① title 命中的帖子（优先，相关度更高）
+        List<String> titleHitIds = lambdaQuery()
+                .like(Post::getTitle, kw)
+                .orderByDesc(Post::getCreatedAt)
+                .list()
+                .stream().map(Post::getId).toList();
+
+        // ② body 命中的帖子（排除 title 已经命中的，避免重复）
+        List<String> bodyHitIds = lambdaQuery()
+                .notIn(!titleHitIds.isEmpty(), Post::getId, titleHitIds)
+                .like(Post::getBody, kw)
+                .orderByDesc(Post::getCreatedAt)
+                .list()
+                .stream().map(Post::getId).toList();
+
+        // ③ 合并：title 命中在前，body 命中在后
+        List<String> mergedIds = new ArrayList<>(titleHitIds);
+        mergedIds.addAll(bodyHitIds);
+        if (mergedIds.isEmpty()) {
+            return List.of();
+        }
+        // 截断到 limit
+        if (mergedIds.size() > limit) {
+            mergedIds = mergedIds.subList(0, limit);
+        }
+
+        // ④ 批量加载帖子详情（复用 queryPostList 的预加载逻辑）
+        List<Post> posts = lambdaQuery()
+                .in(Post::getId, mergedIds)
+                .list();
+        if (posts.isEmpty()) {
+            return List.of();
+        }
+
+        // 按 mergedIds 顺序排列（保持 title 命中优先）
+        Map<String, Post> postMap = posts.stream()
+                .collect(Collectors.toMap(Post::getId, p -> p));
+        List<Post> orderedPosts = mergedIds.stream()
+                .map(postMap::get).filter(Objects::nonNull).toList();
+
+        // 批量预加载：作者、标签、点赞状态
+        List<String> authorIds = orderedPosts.stream().map(Post::getAuthorId).distinct().toList();
+        Map<String, UserBasicVO> authorMap = userMapper.getUserBasicInfoBatch(authorIds)
+                .stream().collect(Collectors.toMap(UserBasicVO::getId, u -> u));
+
+        Set<String> postIds = orderedPosts.stream().map(Post::getId).collect(Collectors.toSet());
+        Map<String, List<String>> tagMap = postTagService.lambdaQuery()
+                .in(PostTag::getPostId, postIds)
+                .list()
+                .stream()
+                .collect(Collectors.groupingBy(PostTag::getPostId,
+                        Collectors.mapping(PostTag::getTagName, Collectors.toList())));
+
+        Set<String> likedPostIds = likeService.lambdaQuery()
+                .eq(LikeInfo::getUserId, userId)
+                .eq(LikeInfo::getType, 2)
+                .in(LikeInfo::getBizId, postIds)
+                .list()
+                .stream().map(LikeInfo::getBizId).collect(Collectors.toSet());
+
+        // ⑤ 构建 PostVO（title 命中的帖子 body 截断显示）
+        List<PostVO> result = new ArrayList<>(orderedPosts.size());
+        for (Post p : orderedPosts) {
+            PostVO vo = new PostVO();
+            BeanUtil.copyProperties(p, vo);
+            vo.setAuthor(authorMap.get(p.getAuthorId()));
+            vo.setTags(tagMap.getOrDefault(p.getId(), List.of()));
+            vo.setIsLiked(likedPostIds.contains(p.getId()));
+            vo.setLikeCount(p.getLikeCount());
+            vo.setCommentCount(p.getCommentCount());
+            // body 截断到 80 字（搜索结果里只显示摘要）
+            if (vo.getBody() != null && vo.getBody().length() > 80) {
+                vo.setBody(vo.getBody().substring(0, 80) + "...");
+            }
+            result.add(vo);
+        }
+        return result;
+    }
 }

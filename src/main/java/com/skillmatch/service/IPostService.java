@@ -7,6 +7,8 @@ import com.skillmatch.domain.query.PostQuery;
 import com.skillmatch.domain.vo.PageVO;
 import com.skillmatch.domain.vo.PostVO;
 
+import java.util.List;
+
 /**
  * <p>
  *  服务类
@@ -26,4 +28,7 @@ public interface IPostService extends IService<Post> {
     void updatePost(String postId, PostDTO postDTO);
 
     void removePostById(String postId);
+
+    /** 帖子搜索 — 同时查 title 和 body，返回前 limit 条 */
+    List<PostVO> searchPosts(String keyword, int limit);
 }

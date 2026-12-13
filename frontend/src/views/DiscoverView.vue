@@ -39,55 +39,139 @@
       <p class="page-subtitle">找到与你技能互补的人</p>
     </header>
 
-    <!-- 全局用户搜索 -->
+    <!-- 全局用户搜索（带自动补全） -->
     <div class="search-bar geo-card">
-      <el-input
+      <el-autocomplete
         v-model="searchKeyword"
+        :fetch-suggestions="fetchSuggestions"
+        :trigger-on-focus="false"
         placeholder="搜索用户昵称、技能..."
         :prefix-icon="Search"
         clearable
         size="large"
         class="global-search-input"
+        @select="onSelectSuggestion"
         @keyup.enter="doSearch"
-        @clear="clearSearch"
-      />
+      >
+        <template #default="{ item }">
+          <div class="suggest-item">
+            <el-tag
+              :type="suggestionTagType(item.type)"
+              size="small"
+              effect="plain"
+              class="suggest-tag"
+            >
+              {{ suggestionLabel(item.type) }}
+            </el-tag>
+            <img
+              v-if="item.type === 'user' && item.icon"
+              :src="item.icon"
+              class="suggest-avatar"
+            />
+            <span v-else-if="item.type === 'hobby' && item.icon" class="suggest-emoji">{{ item.icon }}</span>
+            <span class="suggest-text">{{ item.value.length > 20 ? item.value.slice(0, 20) + '...' : item.value }}</span>
+          </div>
+        </template>
+      </el-autocomplete>
       <button class="geo-btn primary" @click="doSearch">搜索</button>
     </div>
 
     <!-- 搜索状态 -->
     <div v-if="isSearching" class="search-status">
-      <span>搜索 "{{ searchKeyword }}" · 共找到 {{ searchTotal }} 人</span>
+      <span>搜索 "{{ searchKeyword }}"</span>
       <span class="back-link" @click="clearSearch">← 返回推荐</span>
     </div>
 
     <!-- 搜索结果 -->
     <template v-if="isSearching">
       <div v-if="searchLoading" class="loading-block"><el-icon class="is-loading"><Loading /></el-icon> 搜索中...</div>
-      <div v-else-if="searchResults.length === 0" class="empty-block">
-        <div class="icon"><el-icon :size="48"><Search /></el-icon></div>
-        <div style="font-weight:700;font-size:18px;color:var(--color-fg);">未找到相关用户</div>
-        <div style="color:var(--color-muted-fg);margin-top:4px;">换个关键词试试</div>
-      </div>
+
       <template v-else>
-        <div class="search-list">
-          <div v-for="user in searchResults" :key="user.userId" class="search-item geo-card" @click="showUserCard(user)">
-            <img :src="user.avatarUrl || getDefaultAvatar(user.userId || user.name)" class="search-avatar" />
-            <div class="search-info">
-              <div class="search-name">{{ user.name }}</div>
-              <div class="search-meta">
-                <span v-if="user.city"><el-icon><Location /></el-icon> {{ user.city }}</span>
-                <span v-if="user.distance" class="search-dist">{{ user.distance }}</span>
-              </div>
-            </div>
-            <div class="search-skills">
-              <span v-for="s in (user.canSkills || []).slice(0,2)" :key="s" class="geo-tag can" style="font-size:11px;padding:2px 8px;">{{ s }}</span>
-              <span v-for="s in (user.wantSkills || []).slice(0,2)" :key="s" class="geo-tag want" style="font-size:11px;padding:2px 8px;">{{ s }}</span>
-            </div>
+        <!-- Tab 切换 -->
+        <div class="search-tabs">
+          <div
+            v-for="tab in searchTabs"
+            :key="tab.key"
+            class="tab-item"
+            :class="{ active: activeTab === tab.key }"
+            @click="activeTab = tab.key"
+          >
+            {{ tab.label }}
+            <span class="tab-count" v-if="tab.count > 0">{{ tab.count }}</span>
           </div>
         </div>
-        <div class="flex-center" style="margin-top:32px;" v-if="searchTotal > searchSize">
-          <el-pagination :current-page="searchPage" :page-size="searchSize" :total="searchTotal" layout="prev, pager, next" @current-change="(p) => { searchPage = p; doSearch(); }" />
+
+        <!-- 空状态 -->
+        <div v-if="activeTabResults.length === 0" class="empty-block">
+          <div class="icon"><el-icon :size="48"><Search /></el-icon></div>
+          <div style="font-weight:700;font-size:18px;color:var(--color-fg);">未找到相关{{ activeTabLabel }}</div>
+          <div style="color:var(--color-muted-fg);margin-top:4px;">换个关键词试试</div>
         </div>
+
+        <template v-else>
+          <!-- 用户结果 -->
+          <template v-if="activeTab === 'users'">
+            <div class="search-list">
+              <div v-for="user in activeTabResults" :key="user.userId" class="search-item geo-card" @click="showUserCard(user)">
+                <img :src="user.avatarUrl || getDefaultAvatar(user.userId || user.name)" class="search-avatar" />
+                <div class="search-info">
+                  <div class="search-name">{{ user.name }}</div>
+                  <div class="search-meta">
+                    <span v-if="user.city"><el-icon><Location /></el-icon> {{ user.city }}</span>
+                    <span v-if="user.distance" class="search-dist">{{ user.distance }}</span>
+                  </div>
+                </div>
+                <div class="search-skills">
+                  <span v-for="s in (user.canSkills || []).slice(0,2)" :key="s" class="geo-tag can" style="font-size:11px;padding:2px 8px;">{{ s }}</span>
+                  <span v-for="s in (user.wantSkills || []).slice(0,2)" :key="s" class="geo-tag want" style="font-size:11px;padding:2px 8px;">{{ s }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="flex-center" style="margin-top:32px;" v-if="searchTotal > searchSize">
+              <el-pagination :current-page="searchPage" :page-size="searchSize" :total="searchTotal" layout="prev, pager, next" @current-change="(p) => { searchPage = p; doSearch(); }" />
+            </div>
+          </template>
+
+          <!-- 帖子结果 -->
+          <template v-else-if="activeTab === 'posts'">
+            <div class="search-list">
+              <div v-for="post in activeTabResults" :key="post.id" class="search-item geo-card" @click="$router.push(`/posts/${post.id}`)">
+                <div class="search-info" style="flex:1;">
+                  <div class="search-name" style="font-weight:600;">{{ post.title }}</div>
+                  <div class="search-meta" style="color:var(--color-muted-fg);font-size:13px;margin-top:4px;">
+                    <span v-if="post.body">{{ post.body }}</span>
+                  </div>
+                  <div class="search-meta" style="margin-top:6px;gap:12px;">
+                    <span v-if="post.author"><el-icon><User /></el-icon> {{ post.author.name }}</span>
+                    <span><el-icon><Star /></el-icon> {{ post.likeCount || 0 }}</span>
+                    <span v-if="post.commentCount !== undefined"><el-icon><ChatDotRound /></el-icon> {{ post.commentCount }}</span>
+                  </div>
+                </div>
+                <div v-if="(post.tags || []).length" class="search-skills">
+                  <span v-for="t in post.tags.slice(0,2)" :key="t" class="geo-tag" style="font-size:11px;padding:2px 8px;">{{ t }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+
+          <!-- 技能/爱好建议 -->
+          <template v-else-if="activeTab === 'suggest'">
+            <div class="search-list">
+              <div v-for="s in activeTabResults" :key="s.value + s.type" class="search-item geo-card" style="cursor:default;">
+                <el-tag
+                  :type="s.type === 'skill' ? 'primary' : 'success'"
+                  size="small"
+                  effect="plain"
+                  class="suggest-tag"
+                >
+                  {{ s.type === 'skill' ? '技能' : '爱好' }}
+                </el-tag>
+                <span v-if="s.type === 'hobby' && s.icon" class="suggest-emoji">{{ s.icon }}</span>
+                <span class="suggest-text" style="font-size:15px;">{{ s.value }}</span>
+              </div>
+            </div>
+          </template>
+        </template>
       </template>
     </template>
 
@@ -279,13 +363,14 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage } from '@/utils/message'
-import { Search, Location, Loading, Clock, ChatDotRound, Refresh } from '@element-plus/icons-vue'
-import { getDiscoverUsers, getUserCard, searchUsers, getMatchScore, getAiSuggestion } from '@/api/matching'
+import { Search, Location, Loading, Clock, ChatDotRound, Refresh, User, Star } from '@element-plus/icons-vue'
+import { getDiscoverUsers, getUserCard, searchUsers, getMatchScore, getAiSuggestion, suggestKeywords, searchPosts } from '@/api/matching'
 import { createRequest } from '@/api/notification'
 import { getDefaultAvatar } from '@/utils/avatar'
 import { useAuthStore } from '@/stores/auth'
+import { debounce } from 'lodash-es'
 
 const authStore = useAuthStore()
 const loading = ref(false)
@@ -318,11 +403,72 @@ function saveToStorage() {
 // 搜索
 const searchKeyword = ref('')
 const searchResults = ref([])
+const searchPostsResult = ref([])
+const searchSuggestResult = ref([])
 const searchTotal = ref(0)
 const searchPage = ref(1)
 const searchSize = ref(12)
 const searchLoading = ref(false)
 const isSearching = ref(false)
+const activeTab = ref('users')
+
+const searchTabs = computed(() => [
+  { key: 'users', label: '用户', count: searchTotal.value },
+  { key: 'posts', label: '帖子', count: searchPostsResult.value.length },
+  { key: 'suggest', label: '技能爱好', count: searchSuggestResult.value.length },
+])
+const activeTabResults = computed(() => {
+  if (activeTab.value === 'posts') return searchPostsResult.value
+  if (activeTab.value === 'suggest') return searchSuggestResult.value
+  return searchResults.value
+})
+const activeTabLabel = computed(() => {
+  if (activeTab.value === 'posts') return '帖子'
+  if (activeTab.value === 'suggest') return '技能或爱好'
+  return '用户'
+})
+
+// 搜索建议（自动补全）
+const suggestionList = ref([])
+
+// 防抖的建议请求（300ms），避免用户快速输入时频繁打后端
+const fetchSuggestions = debounce(async (query, cb) => {
+  if (!query || query.trim().length < 1) {
+    cb([])
+    return
+  }
+  try {
+    const res = await suggestKeywords(query.trim())
+    suggestionList.value = (res.data || []).map(s => ({
+      value: s.value,
+      type: s.type,
+      icon: s.icon
+    }))
+    cb(suggestionList.value)
+  } catch (e) {
+    cb([])
+  }
+}, 300)
+
+// 选中建议词时直接触发搜索
+function onSelectSuggestion(item) {
+  searchKeyword.value = item.value
+  doSearch()
+}
+
+// 建议项类型标签映射
+function suggestionTagType(type) {
+  if (type === 'skill') return 'primary'
+  if (type === 'hobby') return 'success'
+  if (type === 'post') return 'warning'
+  return 'info'
+}
+function suggestionLabel(type) {
+  if (type === 'skill') return '技能'
+  if (type === 'hobby') return '爱好'
+  if (type === 'post') return '帖子'
+  return '用户'
+}
 
 const cardVisible = ref(false)
 const cardUser = ref(null)
@@ -480,10 +626,23 @@ async function doSearch() {
   if (!kw) return
   isSearching.value = true
   searchLoading.value = true
+  activeTab.value = 'users'
   try {
-    const res = await searchUsers({ keyword: kw, page: searchPage.value, size: searchSize.value })
-    searchResults.value = res.data?.list || []
-    searchTotal.value = res.data?.total || 0
+    // 并行请求三类搜索
+    const [userRes, postRes, suggestRes] = await Promise.allSettled([
+      searchUsers({ keyword: kw, page: searchPage.value, size: searchSize.value }),
+      searchPosts({ keyword: kw, limit: 5 }),
+      suggestKeywords(kw),
+    ])
+    searchResults.value = userRes.status === 'fulfilled' ? (userRes.value.data?.list || []) : []
+    searchTotal.value = userRes.status === 'fulfilled' ? (userRes.value.data?.total || 0) : 0
+    searchPostsResult.value = postRes.status === 'fulfilled' ? (postRes.value.data || []) : []
+    // suggestKeywords 返回 skill / hobby / user / post 四类，Tab 只留 skill + hobby
+    const allSuggest = suggestRes.status === 'fulfilled' ? (suggestRes.value.data || []) : []
+    searchSuggestResult.value = allSuggest.filter(s => s.type === 'skill' || s.type === 'hobby')
+    // 智能选中有结果的第一个 Tab
+    if (searchTotal.value === 0 && searchPostsResult.value.length > 0) activeTab.value = 'posts'
+    else if (searchTotal.value === 0 && searchPostsResult.value.length === 0 && searchSuggestResult.value.length > 0) activeTab.value = 'suggest'
   } catch { /* handled */ } finally {
     searchLoading.value = false
   }
@@ -492,9 +651,12 @@ async function doSearch() {
 function clearSearch() {
   searchKeyword.value = ''
   searchResults.value = []
+  searchPostsResult.value = []
+  searchSuggestResult.value = []
   searchTotal.value = 0
   searchPage.value = 1
   isSearching.value = false
+  activeTab.value = 'users'
 }
 
 onMounted(() => {
@@ -597,6 +759,22 @@ onUnmounted(() => {
   padding: 16px;
 }
 .global-search-input { flex: 1; }
+/* 搜索建议下拉项 */
+.suggest-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.suggest-tag { flex-shrink: 0; }
+.suggest-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.suggest-emoji { font-size: 16px; }
+.suggest-text { font-size: 14px; }
 .search-status {
   display: flex;
   justify-content: space-between;
@@ -611,6 +789,47 @@ onUnmounted(() => {
   cursor: pointer;
 }
 .back-link:hover { color: #7C3AED; }
+
+.search-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 16px;
+  padding: 4px;
+  background: var(--color-bg-secondary, #f5f5f7);
+  border-radius: 12px;
+}
+.tab-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-muted-fg);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  user-select: none;
+}
+.tab-item:hover { color: var(--color-fg); }
+.tab-item.active {
+  background: var(--color-bg, #fff);
+  color: var(--color-fg);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
+}
+.tab-count {
+  font-size: 12px;
+  color: var(--color-muted-fg);
+  padding: 1px 7px;
+  background: rgba(0,0,0,0.06);
+  border-radius: 10px;
+}
+.tab-item.active .tab-count {
+  background: var(--color-accent);
+  color: #fff;
+}
 
 /* 搜索结果 */
 .search-list { display: flex; flex-direction: column; gap: 12px; }

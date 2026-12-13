@@ -204,7 +204,8 @@ CREATE TABLE `user` (
   KEY `idx_user_status` (`status`),
   KEY `idx_user_is_bot` (`is_bot`),
   KEY `idx_user_created_at` (`created_at`),
-  KEY `idx_user_city` (`city`)
+  KEY `idx_user_city` (`city`),
+  KEY `idx_user_name_status` (`name`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 -- ----------------------------

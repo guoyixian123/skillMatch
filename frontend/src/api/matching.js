@@ -20,6 +20,10 @@ export function searchUsers(params) {
   return request.get('/matching/search', { params })
 }
 
+export function suggestKeywords(prefix) {
+  return request.get('/matching/suggest', { params: { prefix } })
+}
+
 export function getDiscoverUsers(params) {
   return request.get('/matching/discover', { params })
 }
@@ -30,4 +34,8 @@ export function getMatchScore(userId) {
 
 export function getAiSuggestion(userId) {
   return request.get(`/matching/discover/${userId}/ai-suggestion`, { noError: true })
+}
+
+export function searchPosts(params) {
+  return request.get('/matching/posts', { params })
 }

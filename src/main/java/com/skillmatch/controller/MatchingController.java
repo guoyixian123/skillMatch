@@ -2,10 +2,14 @@ package com.skillmatch.controller;
 
 import com.skillmatch.domain.query.MatchingQuery;
 import com.skillmatch.domain.vo.PageVO;
+import com.skillmatch.domain.vo.PostVO;
 import com.skillmatch.domain.vo.RESTful;
+import com.skillmatch.domain.vo.SuggestionVO;
 import com.skillmatch.domain.vo.UserCardVO;
 import com.skillmatch.domain.vo.UserProfileVO;
 import com.skillmatch.service.IMatchingService;
+import com.skillmatch.service.IPostService;
+import com.skillmatch.service.ISuggestionService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.*;
@@ -20,6 +24,8 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class MatchingController {
     private final IMatchingService matchingService;
+    private final ISuggestionService suggestionService;
+    private final IPostService postService;
     /**
      * 获取推荐用户
      */
@@ -49,6 +55,27 @@ public class MatchingController {
             @RequestParam(defaultValue = "20") int size) {
         PageVO<UserCardVO> result = matchingService.searchUsers(keyword, page, size);
         return RESTful.success(result);
+    }
+
+    /**
+     * 搜索建议 —— 根据前缀返回候选词（技能/爱好/用户昵称）
+     * SQL LIKE 'kw%' 走索引 + Redis 缓存 TTL 60s
+     */
+    @GetMapping("/suggest")
+    public RESTful<List<SuggestionVO>> suggest(@RequestParam String prefix) {
+        List<SuggestionVO> suggestions = suggestionService.suggest(prefix);
+        return RESTful.success(suggestions);
+    }
+
+    /**
+     * 帖子搜索 —— 同时查 title 和 body，title 命中优先
+     */
+    @GetMapping("/posts")
+    public RESTful<List<PostVO>> searchPosts(
+            @RequestParam String keyword,
+            @RequestParam(defaultValue = "5") int limit) {
+        List<PostVO> posts = postService.searchPosts(keyword, limit);
+        return RESTful.success(posts);
     }
 
     /**
